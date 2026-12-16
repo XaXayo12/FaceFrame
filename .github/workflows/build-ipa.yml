@@ -5,11 +5,7 @@ on:
 
 jobs:
   build:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [macos-15-intel, macos-15]
-    runs-on: ${{ matrix.os }}
+    runs-on: macos-15-intel
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -21,6 +17,43 @@ jobs:
             printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict/>\n</plist>\n' > Config/Info.plist
             plutil -lint Config/Info.plist
           fi
+
+      - name: Patch Swift expressions for Xcode 16.4
+        run: |
+          python3 - << 'PY'
+          # 1. PhotoObservations.swift
+          p1 = "FaceFrame/Scan/PhotoObservations.swift"
+          s1 = open(p1, "r", encoding="utf-8").read()
+          old1 = "let eyeCam = up.rotation * flip * SIMD3<Double>(camFromHead.transformPointD(eyeA))"
+          new1 = "let eyeCam = (up.rotation * flip) * SIMD3<Double>(camFromHead.transformPointD(eyeA))"
+          assert old1 in s1, "PhotoObservations pattern not found"
+          open(p1, "w", encoding="utf-8").write(s1.replace(old1, new1, 1))
+
+          # 2. SurfaceNets.swift
+          p2 = "FaceFrame/Core/SurfaceNets.swift"
+          s2 = open(p2, "r", encoding="utf-8").read()
+          old2 = """    private static let cornerOffsets: [SIMD3<Int32>] = (0..<8).map {
+                  SIMD3<Int32>(Int32($0 & 1), Int32(($0 >> 1) & 1), Int32(($0 >> 2) & 1))
+              }"""
+          old2 = "    private static let cornerOffsets: [SIMD3<Int32>] = (0..<8).map {\n        SIMD3<Int32>(Int32($0 & 1), Int32(($0 >> 1) & 1), Int32(($0 >> 2) & 1))\n    }"
+          new2 = """    private static let cornerOffsets: [SIMD3<Int32>] = [
+              SIMD3<Int32>(0, 0, 0), SIMD3<Int32>(1, 0, 0),
+              SIMD3<Int32>(0, 1, 0), SIMD3<Int32>(1, 1, 0),
+              SIMD3<Int32>(0, 0, 1), SIMD3<Int32>(1, 0, 1),
+              SIMD3<Int32>(0, 1, 1), SIMD3<Int32>(1, 1, 1)
+          ]"""
+          assert old2 in s2, "SurfaceNets pattern not found"
+          open(p2, "w", encoding="utf-8").write(s2.replace(old2, new2, 1))
+
+          # 3. FitAnalysis.swift
+          p3 = "FaceFrame/Core/FitAnalysis.swift"
+          s3 = open(p3, "r", encoding="utf-8").read()
+          old3 = "            let boundary = [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)].contains { nr, nc in\n                nr < 0 || nr >= h || nc < 0 || nc >= w || !inEar[nr * w + nc]\n            }"
+          new3 = "            let neighbors: [(Int, Int)] = [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]\n            let boundary = neighbors.contains { (nr: Int, nc: Int) -> Bool in\n                nr < 0 || nr >= h || nc < 0 || nc >= w || !inEar[nr * w + nc]\n            }"
+          assert old3 in s3, "FitAnalysis pattern not found"
+          open(p3, "w", encoding="utf-8").write(s3.replace(old3, new3, 1))
+          print("All 3 Swift patches applied successfully.")
+          PY
 
       - name: Build unsigned iOS app
         run: |
@@ -34,7 +67,7 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            PROVISIONING_PROFILE_SPECIFIER=""  \
+            PROVISIONING_PROFILE_SPECIFIER="" \
             build
 
       - name: Package IPA
@@ -50,5 +83,5 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: FaceFrame-ipa-${{ matrix.os }}
+          name: FaceFrame-unsigned-ipa
           path: FaceFrame-unsigned.ipa
