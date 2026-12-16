@@ -5,52 +5,52 @@ on:
 
 jobs:
   build:
- runs-on: macos-latest
- steps:
-   - name: Checkout repository
-     uses: actions/checkout@v4
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
-   - name: Build unsigned iOS app
-     run: |
-       xcodebuild -version
-       xcodebuild -project FaceFrame.xcodeproj -list
-       SCHEME=$(xcodebuild -project FaceFrame.xcodeproj -list -json | python3 -c "import sys,json; p=json.load(sys.stdin)['project']; s=p.get('schemes',[]); print(s[0] if s else '')")
-       if [ -n "$SCHEME" ]; then
-         echo "Building scheme: $SCHEME"
-         xcodebuild -project FaceFrame.xcodeproj \
-           -scheme "$SCHEME" \
-           -configuration Release \
-           -sdk iphoneos \
-           -derivedDataPath build \
-           CODE_SIGNING_ALLOWED=NO \
-           CODE_SIGNING_REQUIRED=NO \
-           CODE_SIGNING_IDENTITY="" \
-           build
-       else
-         TARGET=$(xcodebuild -project FaceFrame.xcodeproj -list -json | python3 -c "import sys,json; p=json.load(sys.stdin)['project']; print(p['targets'][0])")
-         echo "Building target: $TARGET"
-         xcodebuild -project FaceFrame.xcodeproj \
-           -target "$TARGET" \
-           -configuration Release \
-           -sdk iphoneos \
-           -derivedDataPath build \
-           CODE_SIGNING_ALLOWED=NO \
-           CODE_SIGNING_REQUIRED=NO \
-           CODE_SIGNING_IDENTITY="" \
-           build
-       fi
+      - name: Build unsigned iOS app
+        run: |
+          xcodebuild -version
+          xcodebuild -project FaceFrame.xcodeproj -list
+          SCHEME=$(xcodebuild -project FaceFrame.xcodeproj -list -json | python3 -c "import sys,json; p=json.load(sys.stdin)['project']; s=p.get('schemes',[]); print(s[0] if s else '')")
+          if [ -n "$SCHEME" ]; then
+            echo "Building scheme: $SCHEME"
+            xcodebuild -project FaceFrame.xcodeproj \
+              -scheme "$SCHEME" \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_IDENTITY="" \
+              build
+          else
+            TARGET=$(xcodebuild -project FaceFrame.xcodeproj -list -json | python3 -c "import sys,json; p=json.load(sys.stdin)['project']; print(p['targets'][0])")
+            echo "Building target: $TARGET"
+            xcodebuild -project FaceFrame.xcodeproj \
+              -target "$TARGET" \
+              -configuration Release \
+              -sdk iphoneos \
+              -derivedDataPath build \
+              CODE_SIGNING_ALLOWED=NO \
+              CODE_SIGNING_REQUIRED=NO \
+              CODE_SIGNING_IDENTITY="" \
+              build
+          fi
 
-   - name: Package IPA
-     run: |
-       APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
-       test -n "$APP_PATH"
-       mkdir -p Payload
-       cp -R "$APP_PATH" Payload/
-       zip -r FaceFrame-unsigned.ipa Payload
-       ls -lh FaceFrame-unsigned.ipa
+      - name: Package IPA
+        run: |
+          APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
+          test -n "$APP_PATH"
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -r FaceFrame-unsigned.ipa Payload
+          ls -lh FaceFrame-unsigned.ipa
 
-   - name: Upload IPA artifact
-     uses: actions/upload-artifact@v4
-     with:
-       name: FaceFrame-unsigned-ipa
-       path: FaceFrame-unsigned.ipa
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: FaceFrame-unsigned-ipa
+          path: FaceFrame-unsigned.ipa
