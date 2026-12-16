@@ -10,31 +10,43 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Create missing Config/Info.plist
+      - name: Create valid Config/Info.plist
         run: |
-          if [ ! -f Config/Info.plist ]; then
-            mkdir -p Config
-            printf '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n<plist version="1.0">\n<dict/>\n</plist>\n' > Config/Info.plist
-            plutil -lint Config/Info.plist
-          fi
+          mkdir -p Config
+          cat << 'EOF' > Config/Info.plist
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>UIFileSharingEnabled</key>
+            <true/>
+            <key>NSPhotoLibraryUsageDescription</key>
+            <string>FaceFrame accesses your photo library to save or import scan files.</string>
+            <key>NSPhotoLibraryAddUsageDescription</key>
+            <string>FaceFrame saves exported scans and images to your photo library.</string>
+          </dict>
+          </plist>
+          EOF
+          plutil -lint Config/Info.plist
 
-      - name: Patch Swift expressions for Xcode 16.4
+      - name: Patch 3 Swift expressions for Xcode 16.4
         run: |
           python3 - << 'PY'
-          # 1. PhotoObservations.swift
+          # 1. PhotoObservations.swift (multiplication matricielle par colonnes, 0 ambiguïté SIMD)
           p1 = "FaceFrame/Scan/PhotoObservations.swift"
           s1 = open(p1, "r", encoding="utf-8").read()
           old1 = "let eyeCam = up.rotation * flip * SIMD3<Double>(camFromHead.transformPointD(eyeA))"
-          new1 = "let eyeCam = (up.rotation * flip) * SIMD3<Double>(camFromHead.transformPointD(eyeA))"
+          new1 = (
+              "let __ff_eyeM = up.rotation * flip\n"
+              "        let __ff_eyeV = SIMD3<Double>(camFromHead.transformPointD(eyeA))\n"
+              "        let eyeCam = __ff_eyeM.columns.0 * __ff_eyeV.x + __ff_eyeM.columns.1 * __ff_eyeV.y + __ff_eyeM.columns.2 * __ff_eyeV.z"
+          )
           assert old1 in s1, "PhotoObservations pattern not found"
           open(p1, "w", encoding="utf-8").write(s1.replace(old1, new1, 1))
 
           # 2. SurfaceNets.swift
           p2 = "FaceFrame/Core/SurfaceNets.swift"
           s2 = open(p2, "r", encoding="utf-8").read()
-          old2 = """    private static let cornerOffsets: [SIMD3<Int32>] = (0..<8).map {
-                  SIMD3<Int32>(Int32($0 & 1), Int32(($0 >> 1) & 1), Int32(($0 >> 2) & 1))
-              }"""
           old2 = "    private static let cornerOffsets: [SIMD3<Int32>] = (0..<8).map {\n        SIMD3<Int32>(Int32($0 & 1), Int32(($0 >> 1) & 1), Int32(($0 >> 2) & 1))\n    }"
           new2 = """    private static let cornerOffsets: [SIMD3<Int32>] = [
               SIMD3<Int32>(0, 0, 0), SIMD3<Int32>(1, 0, 0),
@@ -52,7 +64,7 @@ jobs:
           new3 = "            let neighbors: [(Int, Int)] = [(r - 1, c), (r + 1, c), (r, c - 1), (r, c + 1)]\n            let boundary = neighbors.contains { (nr: Int, nc: Int) -> Bool in\n                nr < 0 || nr >= h || nc < 0 || nc >= w || !inEar[nr * w + nc]\n            }"
           assert old3 in s3, "FitAnalysis pattern not found"
           open(p3, "w", encoding="utf-8").write(s3.replace(old3, new3, 1))
-          print("All 3 Swift patches applied successfully.")
+          print("All 3 Swift patches verified and applied.")
           PY
 
       - name: Build unsigned iOS app
@@ -67,17 +79,24 @@ jobs:
             CODE_SIGNING_REQUIRED=NO \
             CODE_SIGNING_IDENTITY="" \
             DEVELOPMENT_TEAM="" \
-            PROVISIONING_PROFILE_SPECIFIER="" \
+            PROVISIONING_PROFILE_SPECIFIER=""  \
             build
 
-      - name: Package IPA
+      - name: Verify app bundle and package IPA
         run: |
           APP_PATH=$(find build/Build/Products/Release-iphoneos -maxdepth 2 -name "*.app" | head -n 1)
           test -n "$APP_PATH"
-          test -f "$APP_PATH/Info.plist"
+          test -x "$APP_PATH/FaceFrame"
+          plutil -lint "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleIdentifier" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$APP_PATH/Info.plist" || /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string 1.0" "$APP_PATH/Info.plist"
+          /usr/libexec/PlistBuddy -c "Print :CFBundleVersion" "$APP_PATH/Info.plist" || /usr/libexec/PlistBuddy -c "Add :CFBundleVersion string 1" "$APP_PATH/Info.plist"
+          rm -rf Payload FaceFrame-unsigned.ipa
           mkdir -p Payload
           cp -R "$APP_PATH" Payload/
           zip -qry FaceFrame-unsigned.ipa Payload
+          unzip -tq FaceFrame-unsigned.ipa
           ls -lh FaceFrame-unsigned.ipa
 
       - name: Upload IPA artifact
